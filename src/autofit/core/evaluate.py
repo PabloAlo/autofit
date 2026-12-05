@@ -1152,11 +1152,16 @@ def _extract_fold_column(X: pd.DataFrame) -> tuple[pd.DataFrame, np.ndarray | No
 
 def _predefined_fold_splits(
     fold_values: np.ndarray,
+    *,
+    time_order: bool = False,
 ) -> Iterator[tuple[np.ndarray, np.ndarray]]:
     """Yield `(train_idx, val_idx)` for each unique non-negative fold value.
 
     Rows with negative fold values are always assigned to train and never
-    appear in a validation set.
+    appear in a validation set. Each fold trains on every other row; with
+    `time_order` the fold values are periods in time order, and each fold
+    trains only on the earlier folds and the negative rows (a backtest that
+    never trains on the future).
     """
     unique = sorted({int(v) for v in fold_values if v >= 0})
     if not unique:
@@ -1165,7 +1170,16 @@ def _predefined_fold_splits(
         )
     for f in unique:
         val_idx = np.where(fold_values == f)[0]
-        train_idx = np.where(fold_values != f)[0]
+        if time_order:
+            train_idx = np.where(fold_values < f)[0]
+            if not len(train_idx):
+                raise ValueError(
+                    f"fold {f} has no earlier rows to train on: with folds in time "
+                    "order, give the earliest rows a negative fold value (they only "
+                    "train)."
+                )
+        else:
+            train_idx = np.where(fold_values != f)[0]
         yield train_idx, val_idx
 
 
@@ -1303,6 +1317,13 @@ def evaluate(
 
     X, fold_values = _extract_fold_column(X)
     use_predefined_folds = fold_values is not None
+    # Folds in time order (`fold_order: "time"` in the session's CV setup): each
+    # fold trains only on the earlier folds and the negative rows.
+    time_order = (
+        use_predefined_folds
+        and read_json(Path(experiments_dir) / "_cv_config.json").get("fold_order")
+        == "time"
+    )
     _check_cv_config(
         experiments_dir,
         n_splits,
@@ -1320,7 +1341,13 @@ def evaluate(
         print(
             f"  Using predefined folds from 'fold' column: "
             f"{sorted({int(v) for v in fold_values if v >= 0})} "
-            f"(negative values pinned to train)"
+            f"(negative values pinned to train"
+            + (
+                "; in time order, each fold trains on earlier folds only"
+                if time_order
+                else ""
+            )
+            + ")"
         )
     elif n_repeats == "auto":
         n_repeats = _auto_n_repeats(len(X))
@@ -1365,7 +1392,9 @@ def evaluate(
         for repeat_idx in range(n_repeats):
             seed = random_state + repeat_idx
             if use_predefined_folds:
-                splits = list(_predefined_fold_splits(fold_values))
+                splits = list(
+                    _predefined_fold_splits(fold_values, time_order=time_order)
+                )
             elif is_classification:
                 cv = StratifiedKFold(n_splits=n_splits, shuffle=True, random_state=seed)
                 splits = list(cv.split(X, y_for_split))

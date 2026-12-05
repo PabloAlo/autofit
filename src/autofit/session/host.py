@@ -1382,6 +1382,10 @@ class Host:
             raise CommandError(f"n_repeats must be at least 1 or auto, not {repeats!r}")
         if not isinstance(config.get("single_fold", False), bool):
             raise CommandError("single_fold must be true or false")
+        if config.get("fold_order", "any") not in ("any", "time"):
+            raise CommandError(
+                f"fold_order must be any or time, not {config.get('fold_order')!r}"
+            )
         timeout = config.get("timeout", 1800)
         if not isinstance(timeout, int) or isinstance(timeout, bool) or timeout < 60:
             raise CommandError(
@@ -2448,12 +2452,23 @@ def check_data(X: pd.DataFrame, y: pd.Series, config: dict) -> None:
             )
         values = pd.to_numeric(X[folds[0]], errors="coerce")
         n_folds = values[values >= 0].nunique()
+        if config.get("fold_order") == "time" and not (values < 0).any():
+            # Each fold trains on the earlier ones: the earliest needs rows before it.
+            raise ValueError(
+                f"the {folds[0]!r} column is in time order, so each fold trains "
+                "only on earlier rows, and the earliest fold has none: give the "
+                "earliest rows a negative value (they only train)"
+            )
         if n_folds < 1 or (n_folds == 1 and not (values < 0).any()):
             raise ValueError(
                 f"the {folds[0]!r} column validates on no fold with rows left to "
                 "train on: give at least 2 folds, or 1 fold and the training rows "
                 "a negative value"
             )
+    elif config.get("fold_order") == "time":
+        raise ValueError(
+            "fold_order time needs a `fold` column: the periods, in time order"
+        )
     elif not config.get("single_fold") and len(X) < 2 * (
         n_splits := int(config.get("n_splits") or 8)
     ):
