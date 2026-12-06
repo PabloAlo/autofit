@@ -1150,10 +1150,16 @@ def _extract_fold_column(X: pd.DataFrame) -> tuple[pd.DataFrame, np.ndarray | No
     return X.drop(columns=[fold_col]), fold_values
 
 
+def _plain_labels(y: np.ndarray) -> set:
+    """The distinct labels as Python values (numpy scalars print as np.int64(2))."""
+    return {v.item() if isinstance(v, np.generic) else v for v in pd.unique(y)}
+
+
 def _predefined_fold_splits(
     fold_values: np.ndarray,
     *,
     time_order: bool = False,
+    y: np.ndarray | None = None,
 ) -> Iterator[tuple[np.ndarray, np.ndarray]]:
     """Yield `(train_idx, val_idx)` for each unique non-negative fold value.
 
@@ -1161,13 +1167,19 @@ def _predefined_fold_splits(
     appear in a validation set. Each fold trains on every other row; with
     `time_order` the fold values are periods in time order, and each fold
     trains only on the earlier folds and the negative rows (a backtest that
-    never trains on the future).
+    never trains on the future). Given the labels `y` of a classification, every
+    fold in time order must train on every class, or its probabilities would not
+    line up with the other folds'.
     """
     unique = sorted({int(v) for v in fold_values if v >= 0})
     if not unique:
         raise ValueError(
             "fold column has no non-negative values; nothing to validate on."
         )
+    classes = None
+    if time_order and y is not None:
+        y = np.asarray(y)
+        classes = _plain_labels(y[~pd.isna(y)])
     for f in unique:
         val_idx = np.where(fold_values == f)[0]
         if time_order:
@@ -1178,6 +1190,15 @@ def _predefined_fold_splits(
                     "order, give the earliest rows a negative fold value (they only "
                     "train)."
                 )
+            if classes is not None:
+                missing = classes - _plain_labels(y[train_idx])
+                if missing:
+                    raise ValueError(
+                        f"fold {f} trains on no row of class "
+                        f"{', '.join(map(repr, sorted(missing, key=str)))}: with "
+                        "folds in time order, every class must appear in the rows "
+                        "before the earliest fold."
+                    )
         else:
             train_idx = np.where(fold_values != f)[0]
         yield train_idx, val_idx
@@ -1393,7 +1414,11 @@ def evaluate(
             seed = random_state + repeat_idx
             if use_predefined_folds:
                 splits = list(
-                    _predefined_fold_splits(fold_values, time_order=time_order)
+                    _predefined_fold_splits(
+                        fold_values,
+                        time_order=time_order,
+                        y=np.asarray(y_for_split) if is_classification else None,
+                    )
                 )
             elif is_classification:
                 cv = StratifiedKFold(n_splits=n_splits, shuffle=True, random_state=seed)

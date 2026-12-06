@@ -2459,6 +2459,23 @@ def check_data(X: pd.DataFrame, y: pd.Series, config: dict) -> None:
                 "only on earlier rows, and the earliest fold has none: give the "
                 "earliest rows a negative value (they only train)"
             )
+        if (
+            config.get("fold_order") == "time"
+            and config.get("task") == "classification"
+            and n_folds
+        ):
+            # Folds in time order train on growing prefixes: a class missing from
+            # the earliest one would leave its model predicting fewer classes.
+            labels = pd.Series(y.tolist())
+            before = labels[(values < values[values >= 0].min()).to_numpy()]
+            missing = sorted(set(labels.dropna()) - set(before.dropna()), key=str)
+            if missing:
+                raise ValueError(
+                    f"the {folds[0]!r} column is in time order, so each fold trains "
+                    "only on earlier rows, and the rows before the earliest fold "
+                    f"have no {', '.join(map(repr, missing))}: every class must "
+                    "appear there, or the folds would not predict the same classes"
+                )
         if n_folds < 1 or (n_folds == 1 and not (values < 0).any()):
             raise ValueError(
                 f"the {folds[0]!r} column validates on no fold with rows left to "

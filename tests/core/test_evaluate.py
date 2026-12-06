@@ -782,6 +782,23 @@ def test__predefined_fold_splits__time_order_no_earlier_rows__refused() -> None:
         list(_predefined_fold_splits(np.array([0, 0, 1, 1]), time_order=True))
 
 
+def test__predefined_fold_splits__time_order_class_missing_early__refused() -> None:
+    folds = np.array([-1, -1, 0, 0, 1, 1])
+
+    with pytest.raises(ValueError, match="trains on no row of class 2"):
+        list(
+            _predefined_fold_splits(
+                folds, time_order=True, y=np.array([0, 1, 0, 1, 2, 0])
+            )
+        )
+    splits = _predefined_fold_splits(
+        np.array([-1, -1, -1, 0, 0, 1, 1]),
+        time_order=True,
+        y=np.array([0, 1, 2, 0, 1, 2, 0]),
+    )
+    assert len(list(splits)) == 2
+
+
 class _LatestRowClassifier(_StubClassifier):
     """Notes the latest row (`a`) each fit trains on."""
 

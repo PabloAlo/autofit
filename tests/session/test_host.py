@@ -1367,6 +1367,19 @@ def test__check_data__folds_in_time_order__the_earliest_needs_rows_before_it() -
         check_data(years.drop(columns="fold"), y, config)
 
 
+def test__check_data__folds_in_time_order__every_class_before_the_first() -> None:
+    import pandas as pd
+
+    from autofit.session.host import check_data
+
+    years = pd.DataFrame({"x": range(12), "fold": [-1] * 4 + [0] * 4 + [1] * 4})
+    config = {"task": "classification", "fold_order": "time"}
+
+    check_data(years, pd.Series(["a", "b"] * 6), config)
+    with pytest.raises(ValueError, match="earliest fold have no 'c'"):
+        check_data(years, pd.Series(["a", "b"] * 4 + ["c", "a", "b", "c"]), config)
+
+
 def test__data_profile__mixed_frame__kinds_missing_and_classes(tmp_path: Path) -> None:
     import pandas as pd
 
